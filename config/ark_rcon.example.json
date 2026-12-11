@@ -1,0 +1,30 @@
+{
+  "_说明": "把本文件复制成同目录的 ark_rcon.json，或直接改这里再重命名。面板里填过的字段优先，面板留空的才用这个文件。",
+  "servers": [
+    {
+      "name": "主服",
+      "host": "45.125.47.68",
+      "port": 27020,
+      "password": "在这里填 RCON 密码",
+      "game": "ase",
+      "map_name": "TheIsland",
+      "rates": "采集3 经验3 驯服3 成长5 孵化15",
+      "weekend_rates": "采集5 经验5 驯服10 成长10"
+    },
+    {
+      "name": "仙境",
+      "host": "45.125.47.68",
+      "port": 27021,
+      "password": "另一台的密码",
+      "game": "ase",
+      "map_name": "Ragnarok",
+      "rates": "采集3 经验3 驯服3",
+      "weekend_rates": ""
+    }
+  ],
+  "admins": "10001,10002",
+  "allow_group_admin": true,
+  "max_lines": 25,
+  "enable_image": true,
+  "rcon_timeout": 6.0
+}
