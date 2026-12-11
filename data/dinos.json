@@ -1,0 +1,216 @@
+{
+  "meta": {
+    "说明": "数值为野生初始参考值，仅供估算；服务器加了模组会不一样，直接改本文件即可，不用动代码。",
+    "版本": "2026-12"
+  },
+  "coefficients": {
+    "narcotic_torpor": 40,
+    "narcotics_overhead": 1.2,
+    "level_torpor_bonus": 0.02,
+    "food_points_per_sec": 0.4
+  },
+  "foods": {
+    "raw_prime_meat": { "name": "生优质肉", "points": 50 },
+    "raw_meat": { "name": "生肉", "points": 50 },
+    "cooked_meat": { "name": "熟肉", "points": 50 },
+    "raw_mutton": { "name": "生羊肉", "points": 50 },
+    "raw_fish_meat": { "name": "生鱼肉", "points": 50 },
+    "superior_kibble": { "name": "上等饲料", "points": 80 },
+    "exceptional_kibble": { "name": "卓越饲料", "points": 80 },
+    "extraordinary_kibble": { "name": "非凡饲料", "points": 80 },
+    "regular_kibble": { "name": "普通饲料", "points": 80 },
+    "mejoberry": { "name": "紫浆果", "points": 30 },
+    "vegetables": { "name": "蔬菜", "points": 40 }
+  },
+  "dinos": {
+    "rex": {
+      "name": "霸王龙",
+      "aliases": ["rex", "雷克斯", "霸王"],
+      "hp": 1100, "damage": 62, "weight": 560, "torpor": 1550, "drain_per_sec": 0.5,
+      "preferred": "superior_kibble", "food": "raw_prime_meat",
+      "note": "陆地主力，野生最高 150 级"
+    },
+    "spino": {
+      "name": "棘背龙",
+      "aliases": ["spino", "荆棘"],
+      "hp": 700, "damage": 50, "weight": 350, "torpor": 1000, "drain_per_sec": 0.55,
+      "preferred": "superior_kibble", "food": "raw_prime_meat",
+      "note": "下水有四足姿态，血怒加成"
+    },
+    "therizino": {
+      "name": "镰刀龙",
+      "aliases": ["theri", "镰刀", "稻草鸡"],
+      "hp": 870, "damage": 52, "weight": 365, "torpor": 1100, "drain_per_sec": 0.45,
+      "preferred": "exceptional_kibble", "food": "raw_prime_meat",
+      "note": "四足采集浆果效率很高，打架也凶"
+    },
+    "giga": {
+      "name": "南方巨兽龙",
+      "aliases": ["giga", "南巨"],
+      "hp": 80000, "damage": 500, "weight": 1500, "torpor": 0, "drain_per_sec": 0,
+      "preferred": "exceptional_kibble", "food": "raw_prime_meat",
+      "note": "野生不能晕驯，只能打幼体（幼体驯服），狂暴掉血极快"
+    },
+    "argentavis": {
+      "name": "阿根廷巨鹰",
+      "aliases": ["argy", "老鹰", "鹰"],
+      "hp": 365, "damage": 25, "weight": 400, "torpor": 600, "drain_per_sec": 0.4,
+      "preferred": "superior_kibble", "food": "raw_prime_meat",
+      "note": "负重加成，搬家第一只鸟"
+    },
+    "pteranodon": {
+      "name": "无齿翼龙",
+      "aliases": ["ptera", "翼龙", "小飞龙"],
+      "hp": 210, "damage": 15, "weight": 120, "torpor": 250, "drain_per_sec": 0.35,
+      "preferred": "regular_kibble", "food": "raw_meat",
+      "note": "速度最快，血薄"
+    },
+    "quetzal": {
+      "name": "风神翼龙",
+      "aliases": ["quetz", "风神"],
+      "hp": 1200, "damage": 32, "weight": 800, "torpor": 1500, "drain_per_sec": 0.5,
+      "preferred": "exceptional_kibble", "food": "raw_prime_meat",
+      "note": "平台鞍空运建筑，驯服要人在鞍上打"
+    },
+    "wyvern": {
+      "name": "飞龙",
+      "aliases": ["wyvern", "火龙", "毒龙", "冰龙"],
+      "hp": 1000, "damage": 80, "weight": 700, "torpor": 0, "drain_per_sec": 0,
+      "preferred": "wyvern_milk", "food": "raw_prime_meat",
+      "note": "偷蛋孵化，喂飞龙奶，不能晕驯"
+    },
+    "rock_drake": {
+      "name": "岩龙",
+      "aliases": ["drake"],
+      "hp": 1100, "damage": 60, "weight": 700, "torpor": 0, "drain_per_sec": 0,
+      "preferred": "rock_drake_egg", "food": "raw_prime_meat",
+      "note": "偷蛋孵化（仙境/畸变），能爬墙滑翔"
+    },
+    "ankylosaurus": {
+      "name": "甲龙",
+      "aliases": ["anky", "甲"],
+      "hp": 700, "damage": 18, "weight": 250, "torpor": 800, "drain_per_sec": 0.35,
+      "preferred": "regular_kibble", "food": "mejoberry",
+      "note": "打金属石头必备"
+    },
+    "doedicurus": {
+      "name": "星尾兽",
+      "aliases": ["doed", "星尾", "甲壳虫"],
+      "hp": 850, "damage": 18, "weight": 400, "torpor": 800, "drain_per_sec": 0.35,
+      "preferred": "regular_kibble", "food": "mejoberry",
+      "note": "滚着采石头，采石头效率第一"
+    },
+    "castoroides": {
+      "name": "河狸",
+      "aliases": ["beaver", "河狸兽"],
+      "hp": 400, "damage": 20, "weight": 300, "torpor": 700, "drain_per_sec": 0.3,
+      "preferred": "regular_kibble", "food": "mejoberry",
+      "note": "采木头，鞍是移动工作台"
+    },
+    "mammoth": {
+      "name": "猛犸象",
+      "aliases": ["mammoth", "象"],
+      "hp": 500, "damage": 40, "weight": 900, "torpor": 550, "drain_per_sec": 0.4,
+      "preferred": "superior_kibble", "food": "mejoberry",
+      "note": "采木头大件，鞍上有减重"
+    },
+    "trike": {
+      "name": "三角龙",
+      "aliases": ["trike", "三角"],
+      "hp": 375, "damage": 30, "weight": 365, "torpor": 200, "drain_per_sec": 0.25,
+      "preferred": "regular_kibble", "food": "mejoberry",
+      "note": "新手第一只采集兽"
+    },
+    "stegosaurus": {
+      "name": "剑龙",
+      "aliases": ["stego", "剑龙兽"],
+      "hp": 1300, "damage": 42, "weight": 500, "torpor": 500, "drain_per_sec": 0.3,
+      "preferred": "regular_kibble", "food": "mejoberry",
+      "note": "背上有减重，采浆果量大"
+    },
+    "brontosaurus": {
+      "name": "腕龙",
+      "aliases": ["bronto", "腕龙兽"],
+      "hp": 2070, "damage": 60, "weight": 1300, "torpor": 2000, "drain_per_sec": 0.45,
+      "preferred": "exceptional_kibble", "food": "mejoberry",
+      "note": "采浆果巨量，移动慢"
+    },
+    "yutyrannus": {
+      "name": "羽暴龙",
+      "aliases": ["yuty", "羽暴"],
+      "hp": 1800, "damage": 55, "weight": 450, "torpor": 1550, "drain_per_sec": 0.45,
+      "preferred": "exceptional_kibble", "food": "raw_prime_meat",
+      "note": "吼叫给队友加攻，打 BOSS 必带"
+    },
+    "direwolf": {
+      "name": "恐狼",
+      "aliases": ["wolf", "狼"],
+      "hp": 330, "damage": 30, "weight": 140, "torpor": 450, "drain_per_sec": 0.3,
+      "preferred": "regular_kibble", "food": "raw_meat",
+      "note": "成群包夹，跑得快不费力"
+    },
+    "sabertooth": {
+      "name": "剑齿虎",
+      "aliases": ["saber", "虎"],
+      "hp": 250, "damage": 28, "weight": 160, "torpor": 400, "drain_per_sec": 0.3,
+      "preferred": "regular_kibble", "food": "raw_meat",
+      "note": "前期代步兼打猎"
+    },
+    "raptor": {
+      "name": "迅猛龙",
+      "aliases": ["raptor", "小盗龙"],
+      "hp": 200, "damage": 15, "weight": 100, "torpor": 300, "drain_per_sec": 0.25,
+      "preferred": "regular_kibble", "food": "raw_meat",
+      "note": "开局跑图神器"
+    },
+    "carno": {
+      "name": "食肉牛龙",
+      "aliases": ["carno", "肉龙"],
+      "hp": 420, "damage": 35, "weight": 200, "torpor": 600, "drain_per_sec": 0.3,
+      "preferred": "regular_kibble", "food": "raw_meat",
+      "note": "跑得快，脆弱"
+    },
+    "allosaurus": {
+      "name": "异特龙",
+      "aliases": ["allo", "异特"],
+      "hp": 630, "damage": 35, "weight": 320, "torpor": 600, "drain_per_sec": 0.35,
+      "preferred": "regular_kibble", "food": "raw_prime_meat",
+      "note": "三只一队有队形加成"
+    },
+    "baryonyx": {
+      "name": "重爪龙",
+      "aliases": ["bary", "重爪"],
+      "hp": 420, "damage": 35, "weight": 200, "torpor": 400, "drain_per_sec": 0.3,
+      "preferred": "regular_kibble", "food": "raw_fish_meat",
+      "note": "水里电能晕水母，刷鱼好用"
+    },
+    "thylacoleo": {
+      "name": "袋狮",
+      "aliases": ["thyla", "袋狮兽", "大猫"],
+      "hp": 700, "damage": 40, "weight": 400, "torpor": 800, "drain_per_sec": 0.35,
+      "preferred": "superior_kibble", "food": "raw_prime_meat",
+      "note": "能爬树，PVE 也常用"
+    },
+    "megalodon": {
+      "name": "巨齿鲨",
+      "aliases": ["mega", "鲨鱼"],
+      "hp": 600, "damage": 40, "weight": 200, "torpor": 700, "drain_per_sec": 0.4,
+      "preferred": "superior_kibble", "food": "raw_prime_meat",
+      "note": "海洋前期主力"
+    },
+    "mosasaurus": {
+      "name": "沧龙",
+      "aliases": ["mosa", "沧龙兽"],
+      "hp": 3600, "damage": 100, "weight": 1300, "torpor": 3000, "drain_per_sec": 0.55,
+      "preferred": "exceptional_kibble", "food": "raw_prime_meat",
+      "note": "海洋最强，驯服要水下作业"
+    },
+    "daeodon": {
+      "name": "恐颌猪",
+      "aliases": ["daeodon", "猪", "奶猪"],
+      "hp": 500, "damage": 40, "weight": 350, "torpor": 600, "drain_per_sec": 0.35,
+      "preferred": "superior_kibble", "food": "raw_prime_meat",
+      "note": "治疗加成，别忘了给它喂肉"
+    }
+  }
+}
