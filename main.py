@@ -19,11 +19,12 @@ try:
 except Exception:  # 老版本路径
     from astrbot.api.message_components import Image, Plain  # type: ignore
 
-from .ark_core.ark_text import clip, render_png
+from .ark_core.ark_text import clip, image_backend, render_menu, render_png
 from .ark_core.config import load_config
 from .ark_core.dino import DinoDB
 from .ark_core.handlers import ArkHandlers, CmdError
 from .ark_core.monitor import ServerMonitor
+from .ark_core.presence import PresenceStore
 from .ark_core.rcon import RconPool
 from .ark_core.store import BindStore
 
@@ -48,7 +49,7 @@ def _chain(text: str):
     return None
 
 
-@register("astrbot_plugin_ark6515", "7lin", "方舟生存进化服务器 RCON 管理", "0.5.2")
+@register("astrbot_plugin_ark6515", "7lin", "方舟服务器助手 · 全功能菜单", "0.6.1")
 class Ark6515Plugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
@@ -56,12 +57,19 @@ class Ark6515Plugin(Star):
         self.cfg = load_config(self.config, PLUGIN_DIR)
         self.dino = DinoDB(PLUGIN_DIR / "data" / "dinos.json")
         self.store = BindStore(PLUGIN_DIR / "data" / "ark_bind.db")
+        self.presence = PresenceStore(PLUGIN_DIR / "data" / "ark_presence.db")
         self.pool = RconPool(self.cfg, logger)
-        self.monitor = ServerMonitor(self.cfg, PLUGIN_DIR, notifier=self._push, logger=logger)
-        self.h = ArkHandlers(self.cfg, self.dino, self.store, self.pool, logger, monitor=self.monitor)
+        self.monitor = ServerMonitor(
+            self.cfg, PLUGIN_DIR, notifier=self._push, logger=logger, presence=self.presence
+        )
+        self.h = ArkHandlers(
+            self.cfg, self.dino, self.store, self.pool, logger,
+            monitor=self.monitor, presence=self.presence,
+        )
         logger.info(
             f"[ark_rcon] 已加载，服务器 {len(self.cfg.servers)} 台，"
-            f"管理员 {len(self.cfg.admins)} 人，恐龙 {len(self.dino.dinos)} 只"
+            f"管理员 {len(self.cfg.admins)} 人，恐龙 {len(self.dino.dinos)} 只，"
+            f"图文卡片 {image_backend()}"
         )
 
     # ---------------- 生命周期 ----------------
@@ -95,7 +103,7 @@ class Ark6515Plugin(Star):
                 text = (event.message_obj.message_str or "").strip()
             except Exception:  # noqa: BLE001
                 text = ""
-        logger.info(f"[ark_rcon] 收到 {text!r}")
+        logger.debug(f"[ark_rcon] 收到 {text!r}")
         if not text:
             return
         m = CMD_RE.match(text)
@@ -104,9 +112,9 @@ class Ark6515Plugin(Star):
         prefix, word, arg = m.group(1), m.group(2), m.group(3).strip()
 
         action = self.h.known(word)
-        logger.info(f"[ark_rcon] word={word!r} prefix={prefix!r} action={action}")
         if action is None:
             return
+        logger.debug(f"[ark_rcon] 命中 {word!r} → {action}")
 
         want = (self.cfg.command_prefix or "").strip()
         if want and prefix and prefix != want:
@@ -143,7 +151,20 @@ class Ark6515Plugin(Star):
                     except Exception:  # noqa: BLE001
                         pass
 
-        if self.cfg.enable_image and len(reply.text) > 700:
+        if self.cfg.enable_image and getattr(reply, "menu", None):
+            path = render_menu(reply.title or "命令菜单", reply.menu, reply.subtitle or "", style="ark")
+            if path:
+                try:
+                    yield event.chain_result([Image.fromFileSystem(path)])
+                    return
+                except Exception:
+                    try:
+                        yield event.chain_result([Image(file=path)])
+                        return
+                    except Exception:
+                        pass
+
+        if self.cfg.enable_image and (getattr(reply, "force_image", False) or len(reply.text) > 700):
             title, body = reply.as_image_text()
             path = render_png(title, body)
             if path:
@@ -167,9 +188,4 @@ class Ark6515Plugin(Star):
             await self.pool.close_all()
         finally:
             self.store.close()
-
-
-
-
-
-
+            self.presence.close()
