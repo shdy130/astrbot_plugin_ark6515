@@ -49,7 +49,7 @@ def _chain(text: str):
     return None
 
 
-@register("astrbot_plugin_ark6515", "7lin", "方舟服务器助手 · 全功能菜单", "0.6.1")
+@register("astrbot_plugin_ark6515", "7lin", "方舟服务器助手 · 全功能菜单", "1.0.0")
 class Ark6515Plugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
