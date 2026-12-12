@@ -1,6 +1,7 @@
 """插件入口：前缀解析 → 路由 → 文本 / 图片回复。"""
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from datetime import datetime
@@ -24,7 +25,7 @@ except Exception:  # 老版本路径
 from .ark_core.ark_text import clip, image_backend, render_menu, render_png
 from .ark_core.config import load_config
 from .ark_core.dino import DinoDB
-from .ark_core.handlers import ArkHandlers, CmdError
+from .ark_core.handlers import ArkHandlers, CmdError, backup_data
 from .ark_core.monitor import ServerMonitor
 from .ark_core.presence import PresenceStore
 from .ark_core.rcon import RconPool
@@ -35,6 +36,7 @@ PREFIXES = ("/", "!", "！", "。", "#")
 CMD_RE = re.compile(r"^([/!！。#]?)\s*(\S+)\s*(.*)$", re.S)
 
 MENU_CACHE_TTL = 600  # 菜单图缓存 10 分钟，同一份内容不用重画
+BACKUP_EVERY = 12 * 3600  # 每 12 小时自动备份一次，只留最近 7 份
 # 这些命令动服务器或群，执行结果记一行日志（data/ark_audit.log）
 AUDIT_ACTIONS = {
     "broadcast", "kick", "ban", "unban", "give", "transfer",
@@ -58,7 +60,7 @@ def _chain(text: str):
     return None
 
 
-@register("astrbot_plugin_ark6515", "7lin", "方舟服务器助手 · 全功能菜单", "1.0.0")
+@register("astrbot_plugin_ark6515", "7lin", "方舟服务器助手 · 全功能菜单", "1.1.0")
 class Ark6515Plugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
@@ -73,8 +75,9 @@ class Ark6515Plugin(Star):
         )
         self.h = ArkHandlers(
             self.cfg, self.dino, self.store, self.pool, logger,
-            monitor=self.monitor, presence=self.presence,
+            monitor=self.monitor, presence=self.presence, data_dir=PLUGIN_DIR / "data",
         )
+        self._backup_task: asyncio.Task | None = None
         self._menu_cache: dict[str, tuple[str, float]] = {}
         try:  # 顺手裁一下旧记录，别让库一直长
             dropped = self.presence.prune(90)
@@ -117,6 +120,19 @@ class Ark6515Plugin(Star):
     # ---------------- 生命周期 ----------------
     async def initialize(self):
         self.monitor.start()
+        self._backup_task = asyncio.create_task(self._backup_loop())
+
+    async def _backup_loop(self) -> None:
+        """每 12 小时把库和日志拷一份，出事了能回到前一天。"""
+        while True:
+            try:
+                name, files, pruned = backup_data(PLUGIN_DIR / "data")
+                logger.info(f"[ark_backup] 已备份到 data/backup/{name}（{len(files)} 个文件）")
+                if pruned:
+                    logger.info(f"[ark_backup] 清掉 {pruned} 份旧备份")
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"[ark_backup] 自动备份失败：{e}")
+            await asyncio.sleep(BACKUP_EVERY)
 
     async def _push(self, text: str) -> None:
         """把掉线/恢复消息发到已订阅的会话。"""
@@ -234,6 +250,8 @@ class Ark6515Plugin(Star):
             await self.monitor.stop()
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[ark_monitor] 停止探测出错：{e}")
+        if self._backup_task and not self._backup_task.done():
+            self._backup_task.cancel()
         try:
             await self.pool.close_all()
         finally:
