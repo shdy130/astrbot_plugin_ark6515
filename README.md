@@ -87,13 +87,15 @@ ServerAdminPassword=你的密码
 - 整服掉线时所有在线记录当场结清，恢复后不会算成挂在线上
 - `/榜单` 只算本周（周一起），`/榜单 总` 是全部历史，正在线的按当前时间算
 - 面板里关掉「进离服播报」只是不播，记录照写，榜单照常
+- 旧记录自动裁掉 90 天前的，库不会一直长
 
 ## 数据文件
 
 - `data/dinos.json`：恐龙血/攻/负重/眩晕、爱吃的饲料和肉、眩晕下降速度，还有换算系数（麻醉药 40 眩晕、食物消耗速率、等级加成）。改这个就行，不用动代码
 - `data/ark_bind.db`：绑定表，sqlite，删了就是清空绑定
 - `data/ark_presence.db`：进离服记录，删了在线时长和榜单重置
-- `data/monitor.json`：提醒订阅目标和上次探测状态
+- `data/monitor.json`：提醒订阅目标和上次探测状态，重装插件不会丢订阅
+- `data/ark_audit.log`：管理员干活的记录，一行一条（时间 / QQ / 命令 / 参数 / 成功失败），删了不影响运行
 
 ## 目录
 
@@ -113,6 +115,8 @@ ark_core/rmaps.py    资源分布图索引和匹配
 data/dinos.json      恐龙数据
 assets/font_cjk.otf  自带中文字体子集（Noto Sans SC）
 tests/selftest.py    离线自测
+tools/package.ps1    一键打包成面板能装的 zip
+.github/workflows/   语法/配置校验、按版本号自动发版
 ```
 
 ## 自测
@@ -124,6 +128,19 @@ python tests/selftest.py
 ```
 
 覆盖配置加载、命令拼装、ListPlayers 和 GetServerSettings 解析、表格对齐、驯服计算、真实 RCON 握手（起个假服务端，含错密码、多包返回、连不上）、权限拦截、@ 人、转部落、绑定、进离服比对和榜单统计。
+
+## 改代码 / 发版
+
+```
+python tests/selftest.py    # 先过自测（205 项）
+pwsh tools/package.ps1      # 打包，版本号自动从 metadata.yaml 读
+```
+
+然后面板 → 插件 → 安装插件 → 从文件安装，选生成的那个 zip。面板自己会停掉旧版、解压、重新加载，`data/` 里的库不在包里，绑定关系和榜单不会被清。
+
+要发版就把 `metadata.yaml` 里的 `version` 改一下再推 main，`.github/workflows/release.yml` 会照这个版本号自动建 tag 和 Release，不用手动点。
+
+国内服务器面板里的「从仓库更新」经常拉不动 GitHub，会报 `FileNotFoundError`，用 zip 上传稳一些。
 
 ## 联系
 
