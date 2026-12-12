@@ -57,6 +57,7 @@ class ArkConfig:
     rcon_timeout: float = 6.0
     notify_enabled: bool = True
     notify_interval: int = 60
+    presence_enabled: bool = True
     extra: dict = field(default_factory=dict)
 
     def server(self, name: str | None = None) -> ServerConf:
@@ -156,5 +157,6 @@ def load_config(raw: Any, plugin_dir: Path) -> ArkConfig:
         rcon_timeout=float(pick("rcon_timeout", 6.0) or 6.0),
         notify_enabled=bool(pick("notify_enabled", True)),
         notify_interval=int(pick("notify_interval", 60) or 60),
+        presence_enabled=bool(pick("presence_enabled", True)),
         extra=file_cfg,
     )
