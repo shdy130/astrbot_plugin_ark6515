@@ -4,11 +4,13 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from .adapter import CommandAdapter, Player, parse_kv, parse_list_players
 from .ark_text import clip, human_count, table
 from .config import ArkConfig, ConfigError
 from .dino import DinoNotFound
+from .presence import fmt_duration
 from .rcon import RconAuthError, RconError
 from . import a2s
 from . import rmaps
@@ -16,11 +18,12 @@ from . import rmaps
 HELP_USER = [
     ("人数", "在线多少人，不用密码"),
     ("在线", "谁在线上（有 RCON 走 RCON，没有就走 Steam 查询）"),
+    ("榜单 [总]", "本周在线时长排行；/榜单 总 看全部历史"),
     ("查倍率", "看当前采集/经验/驯服/成长/孵化倍率"),
     ("驯服 <恐龙> [等级]", "要多少麻醉药、多少肉、多久"),
     ("资源 [地图]", "各大地图的资源分布图，/资源 看地图列表"),
     ("恐龙 <名字>", "基础血攻负重眩晕，/恐龙 列表 看全部"),
-    ("订阅提醒", "本群自动播报掉线/恢复（管理员）"),
+    ("订阅提醒", "本群自动播报掉线/恢复、谁进服谁离服（管理员）"),
     ("存档", "立刻存一次档"),
     ("状态", "服务器通不通、延迟多少"),
     ("绑定 <游戏名或SteamID>", "把自己的 QQ 和游戏角色绑起来"),
@@ -37,6 +40,83 @@ HELP_ADMIN = [
     ("rcon <原生命令>", "直接发一条 RCON 命令"),
 ]
 
+# 分组菜单：功能 / 娱乐 / 服务器 / 管理员。名字后面的词是分区别名。
+# 行的写法：以 "^" 开头的是纯功能说明（不加 /）；其余按命令加 "/"。
+MENU_SECTIONS = [
+    (
+        "功能菜单",
+        ("功能", "日常", "查询", "func", "ai"),
+        [
+            ("^AI 对话", "@机器人 或私聊，多轮记忆"),
+            ("^AI 识图", "发图片给它，能看懂再回答"),
+            ("^联网搜索", "聊天里自动查网，不用命令"),
+            ("^表情包", "聊天中按情绪自动配图"),
+            ("^主动消息", "机器人偶尔主动来找你"),
+            ("点歌 歌名", "多音源点歌，可带歌手名"),
+            ("查歌词 歌名", "查歌词，可指定歌手"),
+            ("菜单", "这份总菜单，可带分区名"),
+        ],
+    ),
+    (
+        "娱乐菜单",
+        ("娱乐", "玩", "水群", "fun", "game"),
+        [
+            ("发言榜", "总榜，可带日期或日期段"),
+            ("今日发言榜", "日榜；也可 本周/本月/本年发言榜"),
+            ("发言榜里程碑", "看自己的水群成就卡"),
+            ("立即打卡", "马上打卡，可带群号"),
+            ("打卡统计", "打卡次数统计"),
+            ("发说说 内容", "发 QQ 空间说说，可带图"),
+            ("看说说 @人", "看别人发的说说"),
+            ("评说说 序号", "评论说说；/赞说说 点赞"),
+            ("查看访客", "看空间访客记录"),
+            ("^搬史", "把别处好玩的消息转到群里"),
+        ],
+    ),
+    (
+        "服务器菜单",
+        ("服务器", "服", "方舟", "ark", "srv", "server"),
+        [
+            ("人数", "在线多少人，带在线名单"),
+            ("在线", "谁在线上（Steam / RCON）"),
+            ("状态", "服务器通不通、往返延迟"),
+            ("绑定 游戏名", "把自己的 QQ 绑到方舟角色"),
+            ("我的信息", "看自己绑的是谁、在不在线"),
+            ("恐龙 名字", "血攻负重眩晕；/恐龙 列表 看全部"),
+            ("驯服 恐龙 等级", "多少麻醉药、多少肉、要多久"),
+            ("资源 地图", "11 张中文资源分布图"),
+            ("榜单", "本服在线时长排行"),
+            ("查倍率", "采集 / 经验 / 驯服 / 成长 / 孵化"),
+            ("订阅提醒", "掉线、进离服自动播报；/取消提醒 关掉"),
+            ("存档", "立刻存一次档（要配 RCON）"),
+        ],
+    ),
+    (
+        "管理员菜单",
+        ("管理员", "管理", "admin", "op"),
+        [
+            ("群管配置", "改群管参数；/群管重置 回默认"),
+            ("禁言 秒数 @人", "单人禁言；/解禁 解人"),
+            ("全禁 开/关", "开或关全员禁言"),
+            ("改名 昵称 @人", "改群名片；/改头衔 改头衔"),
+            ("添加打卡 时间 群号", "定时打卡；/查看打卡 /删除打卡 管理"),
+            ("一键打卡", "把所有群立刻打卡一遍"),
+            ("写说说 主题", "AI 写稿，通过后再发布"),
+            ("登录Q音", "扫码登录音源；/登录酷狗 同理"),
+            ("^入群验证", "新成员数学题验证（可开关）"),
+        ],
+    ),
+]
+
+
+# 配了 RCON 才会出现在管理员菜单里的方舟操作
+ARK_ADMIN_EXTRA = [
+    ("广播 文字", "发到游戏内全服公告"),
+    ("踢 玩家 理由", "踢下线，支持 @ 人"),
+    ("给 玩家 物品 数量", "塞物品，如 /给 张三 raw_meat 50"),
+    ("rcon 原生命令", "直接发一条 RCON 命令"),
+]
+
 
 class CmdError(Exception):
     """可以直接甩给用户的错误。"""
@@ -47,6 +127,9 @@ class Reply:
     text: str
     title: str = ""
     image: str = ""  # images/ 目录下的文件名，非空就额外发一张图
+    force_image: bool = False  # True：不管多短都画成图（画不出来再退回文字）
+    menu: list | None = None  # 分组菜单：[(分区名, [(命令, 说明), ...]), ...]，非空就画菜单图
+    subtitle: str = ""  # 菜单图上的小字说明
 
     def as_image_text(self) -> tuple[str, list[str]]:
         lines = self.text.splitlines()
@@ -56,13 +139,14 @@ class Reply:
 
 
 class ArkHandlers:
-    def __init__(self, cfg: ArkConfig, dino, store, pool, logger=None, monitor=None):
+    def __init__(self, cfg: ArkConfig, dino, store, pool, logger=None, monitor=None, presence=None):
         self.cfg = cfg
         self.dino = dino
         self.store = store
         self.pool = pool
         self.log = logger
         self.monitor = monitor
+        self.presence = presence
 
     # ---------------- 权限 / 工具 ----------------
     @staticmethod
@@ -184,22 +268,89 @@ class ArkHandlers:
         raise CmdError(f"在线名单里没有「{ref}」，/在线 看一下。")
 
     # ---------------- 普通命令 ----------------
-    async def help(self, event) -> Reply:
+    async def menu(self, arg: str, event) -> Reply:
+        """分组菜单出图：/菜单、/菜单 娱乐、/菜单 管理员 ……"""
+        want = (arg or "").strip()
+        admin = self.is_admin(event)
         has_rcon = any(s.ready for s in self.cfg.servers)
-        lines = ["群里用的："]
-        for name, desc in HELP_USER:
-            lines.append(f"/{name}  {desc}")
-        if has_rcon and self.is_admin(event):
+        blocks: list[tuple[str, list[list[str]]]] = []
+        for name, keys, rows in MENU_SECTIONS:
+            if name.startswith("管理员") and not admin:
+                continue
+            r = [list(x) for x in rows]
+            if name.startswith("管理员") and has_rcon:
+                r += [list(x) for x in ARK_ADMIN_EXTRA]
+            blocks.append((name, r))
+        if want:
+            matched = [
+                name for name, keys, _ in MENU_SECTIONS
+                if want in name or any(want.lower() == k.lower() for k in keys)
+            ]
+            if not matched:
+                raise CmdError("没有这个分区。可选：功能 / 娱乐 / 服务器 / 管理员")
+            blocks = [b for b in blocks if b[0] in matched]
+            if not blocks:
+                raise CmdError("这块只有管理员能看（管理员菜单要有 RCON 才列出来）。")
+
+        lines: list[str] = []
+        for name, rows in blocks:
+            lines.append(f"【{name}】")
+            for cmd, desc in rows:
+                label = cmd[1:] if str(cmd).startswith("^") else "/" + cmd
+                lines.append(f"{label}  {desc}")
             lines.append("")
-            lines.append("管理员（走 RCON）：")
-            for name, desc in HELP_ADMIN:
-                lines.append(f"/{name}  {desc}")
-        elif not has_rcon:
-            lines.append("")
-            lines.append("这台服没开 RCON 通道，踢人、广播、给物品、存档这些操作类命令用不了。")
-        lines.append("")
-        lines.append("tip：可以带服务器名，如 /在线 仙境")
-        return Reply("\n".join(lines), "方舟助手 · 指令")
+        if not has_rcon:
+            lines.append("这台服没开 RCON，踢人 / 广播 / 给物品 / 存档 这类操作命令用不了。")
+        lines.append("命令带服务器名也行，如 /在线 仙境")
+        title = "命令菜单" if not want else blocks[0][0]
+        return Reply(
+            "\n".join(lines),
+            title,
+            menu=blocks,
+            subtitle="发 /菜单 功能|娱乐|服务器|管理员 只看一块",
+        )
+
+    async def board(self, arg: str) -> Reply:
+        """在线时长排行：默认本周，/榜单 总 看全部历史。"""
+        if self.presence is None:
+            return Reply("在线统计模块没加载起来，重装插件试试。", "在线统计")
+        arg = (arg or "").strip()
+        if arg in ("总", "全部", "all", "历史"):
+            srv = await self._srv_any(None)
+            since = 0.0
+            scope = "全部历史"
+        else:
+            srv = await self._srv_any(arg or None)
+            since = self._week_start()
+            scope = "本周"
+        rows = self.presence.board(srv.name, since, limit=10)
+        if not rows:
+            return Reply(
+                f"{srv.label()} {scope}在线榜\n还没有记录。榜单靠后台每轮探测攒数据，"
+                "有人进出服后就会开始统计。",
+                "在线榜单",
+            )
+        head = f"{srv.label()} {scope}在线榜"
+        body = table(
+            ["#", "玩家", "在线时长", "进服"],
+            [
+                [str(i + 1), r["player"], fmt_duration(r["seconds"]), str(r["joins"])]
+                for i, r in enumerate(rows)
+            ],
+            ["right", "left", "right", "right"],
+        )
+        online = len(self.presence.active(srv.name))
+        start_txt = (
+            datetime.fromtimestamp(since).strftime("%m-%d %H:%M") if since else "最早的记录"
+        )
+        tail = f"统计自 {start_txt} · 此刻在线 {online} 人"
+        return Reply(head + "\n" + "\n".join(body) + "\n" + tail, head)
+
+    @staticmethod
+    def _week_start(now: float | None = None) -> float:
+        dt = datetime.fromtimestamp(now or time.time())
+        monday = dt.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=dt.weekday())
+        return monday.timestamp()
 
     async def rates(self, arg: str) -> Reply:
         srv = await self._srv(arg or None)
@@ -236,34 +387,52 @@ class ArkHandlers:
         head = f"{srv.label()} 倍率"
         return Reply(head + "\n" + "\n".join(lines), head)
 
+    @staticmethod
+    def _name_grid(names) -> list[str]:
+        """玩家名单排成两列（人多时），少人就一列。"""
+        rows = [[str(i + 1), n] for i, n in enumerate(names)]
+        if len(rows) <= 12:
+            return table(["#", "玩家"], rows, ["right", "left"])
+        half = (len(rows) + 1) // 2
+        left, right = rows[:half], rows[half:]
+        for i in range(len(left)):
+            left[i] = left[i] + (right[i] if i < len(right) else ["", ""])
+        return table(["#", "玩家", "#", "玩家"], left, ["right", "left", "right", "left"])
+
     async def online(self, arg: str) -> Reply:
         srv = await self._srv_any(arg or None)
         err: CmdError | None = None
         if srv.ready:
             try:
                 players = await self._players(srv)
-                head = f"{srv.label()} 在线 {len(players)} 人"
+                head = srv.label()
                 if not players:
-                    return Reply(head + "\n现在没人，服务器还醒着。", head)
+                    return Reply(f"{head}\n在线 0 人\n现在没人，服务器还醒着。", head, force_image=True)
                 rows = [[str(i + 1), p.name, p.player_id] for i, p in enumerate(players)]
                 body = table(["#", "玩家", "ID"], rows, ["right", "left", "right"])
-                return Reply(head + "\n" + "\n".join(body), head)
+                return Reply(
+                    f"{head}\n在线 {len(players)} 人\n\n" + "\n".join(body),
+                    head,
+                    force_image=True,
+                )
             except CmdError as e:
                 err = e
 
         # RCON 不可用 → 退回 Steam 公开查询（名字可以拿到，ID 拿不到）
         info = await self._a2s(srv)
-        head = f"{info.name or srv.label()} 在线 {info.players}/{info.max_players} 人"
+        head = info.name or srv.label()
         if not info.players_list:
-            note = f"\n名单读不到，只有人数。" + (f"\n（RCON：{err}）" if err else "")
-            return Reply(head + note, head)
-        rows = [[str(i + 1), n] for i, n in enumerate(info.players_list)]
-        body = table(["#", "玩家"], rows, ["right", "left"])
-        if err:
-            tail = "\n\n（RCON 没通，名单来自 Steam 查询，看不到玩家 ID）"
-        else:
-            tail = "\n\n（名单来自 Steam 查询；配了 RCON 才能看到玩家 ID）"
-        return Reply(head + "\n" + "\n".join(body) + tail, head)
+            note = "名单读不到，只有人数。" + (f"\n（RCON：{err}）" if err else "")
+            return Reply(
+                f"{head}\n在线 {info.players}/{info.max_players} 人\n{note}", head, force_image=True
+            )
+        tail = "（RCON 没通，名单来自 Steam 查询，看不到玩家 ID）" if err else (
+            "（名单来自 Steam 查询；配了 RCON 才能看到玩家 ID）"
+        )
+        lines = [f"在线 {info.players}/{info.max_players} 人", f"地图 {info.map}", ""]
+        lines.extend(self._name_grid(info.players_list))
+        lines += ["", tail]
+        return Reply(head + "\n" + "\n".join(lines), head, force_image=True)
 
     async def count(self, arg: str) -> Reply:
         srv = await self._srv_any(arg or None)
@@ -272,8 +441,10 @@ class ArkHandlers:
         lines = [f"在线 {info.players} / {info.max_players} 人", f"地图 {info.map}"]
         if info.players_list:
             lines.append("")
-            lines.append("、".join(info.players_list))
-        return Reply(head + "\n" + "\n".join(lines), head)
+            lines.extend(self._name_grid(info.players_list))
+        elif info.players:
+            lines.append("名单读不到，只有人数。")
+        return Reply(head + "\n" + "\n".join(lines), head, force_image=True)
 
     async def save(self, arg: str) -> Reply:
         srv = await self._srv(arg or None)
@@ -343,25 +514,31 @@ class ArkHandlers:
             try:
                 players = await self._players(srv)
                 ms = (time.time() - start) * 1000
-                return Reply(
-                    f"{srv.label()}\nRCON 正常 · 往返 {ms:.0f} ms · 在线 {len(players)} 人",
-                    "服务器状态",
-                )
+                rows = [
+                    ["服务器", srv.label()],
+                    ["在线", f"{len(players)} 人"],
+                    ["RCON", "正常"],
+                    ["往返", f"{ms:.0f} ms"],
+                ]
+                body = table(["项目", "数值"], rows, ["left", "left"])
+                text = "服务器状态\n" + "\n".join(body)
+                return Reply(text, "服务器状态", force_image=True)
             except CmdError:
                 pass
         # 没有 RCON（或 RCON 挂了）就退回 Steam 查询
         start = time.time()
         info = await self._a2s(srv)
         ms = (time.time() - start) * 1000
-        head = "服务器状态"
-        lines = [
-            f"{info.name or srv.label()}",
-            f"在线 {info.players}/{info.max_players} 人 · 地图 {info.map}",
-            f"Steam 查询往返 {ms:.0f} ms",
+        rows = [
+            ["服务器", info.name or srv.label()],
+            ["在线", f"{info.players} / {info.max_players} 人"],
+            ["地图", info.map],
+            ["Steam 往返", f"{ms:.0f} ms"],
+            ["RCON", "正常" if srv.ready else "未配置"],
         ]
-        if not srv.ready:
-            lines.append("RCON 未配置：只能看状态，不能操作。")
-        return Reply(head + "\n" + "\n".join(lines), head)
+        body = table(["项目", "数值"], rows, ["left", "left"])
+        text = "服务器状态\n" + "\n".join(body)
+        return Reply(text, "服务器状态", force_image=True)
 
     async def bind(self, arg: str, event) -> Reply:
         srv = await self._srv(None)
@@ -472,7 +649,7 @@ class ArkHandlers:
         ref = " ".join(parts)
         p = await self._resolve_player(srv, ref)
         await self._exec(srv, CommandAdapter(srv.game).give(p.player_id, item, qty))
-        return Reply(f"给 {p.name} 发了 {item} × {qty}", "给物品")
+        return Reply(f"给 {p.name} 发了 {item} × {qty} 个", "给物品")
 
     async def transfer(self, arg: str, event) -> Reply:
         self.need_admin(event)
@@ -585,10 +762,13 @@ class ArkHandlers:
 
     # ---------------- 路由 ----------------
     ROUTES = {
-        "帮助": "help", "help": "help", "命令": "help",
+        "帮助": "menu", "help": "menu", "命令": "menu", "菜单": "menu", "menu": "menu",
+        "功能": "menu:功能", "功能菜单": "menu:功能", "娱乐": "menu:娱乐", "娱乐菜单": "menu:娱乐",
+        "服务器菜单": "menu:服务器", "管理员菜单": "menu:管理员",
         "人数": "count", "在线人数": "count", "多少人在线": "count", "count": "count", "pop": "count",
         "查倍率": "rates", "倍率": "rates", "rates": "rates",
         "在线": "online", "online": "online", "谁在线": "online",
+        "榜单": "board", "排行": "board", "排行榜": "board", "在线榜": "board", "board": "board",
         "存档": "save", "save": "save",
         "驯服": "tame", "tame": "tame",
         "资源": "resources", "资源分布": "resources", "资源图": "resources",
@@ -612,7 +792,7 @@ class ArkHandlers:
     }
 
     ACTIONS_WITH_EVENT = {
-        "bind", "me", "broadcast", "kick", "ban", "unban", "give", "transfer",
+        "menu", "bind", "me", "broadcast", "kick", "ban", "unban", "give", "transfer",
         "wipe", "settime", "raw", "notify_on", "notify_off",
     }
 
@@ -620,6 +800,9 @@ class ArkHandlers:
         return self.ROUTES.get(word.strip().lower()) or self.ROUTES.get(word.strip())
 
     async def dispatch(self, action: str, arg: str, event) -> Reply:
+        if ":" in action:  # 形如 menu:娱乐 —— 把分区名当参数带进去
+            action, extra = action.split(":", 1)
+            arg = (extra + " " + arg).strip()
         handler = getattr(self, action)
         if action in self.ACTIONS_WITH_EVENT:
             return await handler(arg, event)
