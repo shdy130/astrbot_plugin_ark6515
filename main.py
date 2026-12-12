@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import time
+from datetime import datetime
 from pathlib import Path
 
 try:
@@ -31,6 +33,13 @@ from .ark_core.store import BindStore
 PLUGIN_DIR = Path(__file__).parent
 PREFIXES = ("/", "!", "！", "。", "#")
 CMD_RE = re.compile(r"^([/!！。#]?)\s*(\S+)\s*(.*)$", re.S)
+
+MENU_CACHE_TTL = 600  # 菜单图缓存 10 分钟，同一份内容不用重画
+# 这些命令动服务器或群，执行结果记一行日志（data/ark_audit.log）
+AUDIT_ACTIONS = {
+    "broadcast", "kick", "ban", "unban", "give", "transfer",
+    "wipe", "settime", "raw", "notify_on", "notify_off",
+}
 
 
 def _chain(text: str):
@@ -66,11 +75,44 @@ class Ark6515Plugin(Star):
             self.cfg, self.dino, self.store, self.pool, logger,
             monitor=self.monitor, presence=self.presence,
         )
+        self._menu_cache: dict[str, tuple[str, float]] = {}
+        try:  # 顺手裁一下旧记录，别让库一直长
+            dropped = self.presence.prune(90)
+            if dropped:
+                logger.info(f"[ark_presence] 清掉 {dropped} 条 90 天前的在线记录")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[ark_presence] 裁旧记录失败：{e}")
         logger.info(
             f"[ark_rcon] 已加载，服务器 {len(self.cfg.servers)} 台，"
             f"管理员 {len(self.cfg.admins)} 人，恐龙 {len(self.dino.dinos)} 只，"
             f"图文卡片 {image_backend()}"
         )
+
+    # ---------------- 菜单图缓存 / 审计日志 ----------------
+    def _menu_path(self, title: str, blocks, subtitle: str) -> str:
+        """同一份菜单内容十分钟内直接复用上次画的图。"""
+        key = repr((title, blocks, subtitle))
+        hit = self._menu_cache.get(key)
+        if hit and time.time() - hit[1] < MENU_CACHE_TTL and Path(hit[0]).is_file():
+            return hit[0]
+        path = render_menu(title or "命令菜单", blocks, subtitle or "", style="ark")
+        if path:
+            if len(self._menu_cache) > 32:
+                self._menu_cache.clear()
+            self._menu_cache[key] = (path, time.time())
+        return path
+
+    def _audit(self, action: str, arg: str, qq: str, ok: bool, note: str = "") -> None:
+        """管理员动服务器的操作留一行记录，出事能查。"""
+        try:
+            path = PLUGIN_DIR / "data" / "ark_audit.log"
+            stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            stat = "成功" if ok else f"失败 {note}"
+            arg = (arg or "").replace("\n", " ")[:80]
+            with path.open("a", encoding="utf-8") as f:
+                f.write(f"{stamp}\t{qq}\t{action}\t{arg}\t{stat}\n")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[ark_audit] 写日志失败：{e}")
 
     # ---------------- 生命周期 ----------------
     async def initialize(self):
@@ -121,15 +163,23 @@ class Ark6515Plugin(Star):
             logger.info(f"[ark_rcon] 前缀不匹配，丢弃（期望 {want!r}）")
             return
 
+        audit = action in AUDIT_ACTIONS
+        qq = self.h.sender_id(event)
         try:
             reply = await self.h.dispatch(action, arg, event)
         except CmdError as e:
+            if audit:
+                self._audit(action, arg, qq, False, str(e))
             yield event.plain_result(str(e))
             return
         except Exception as e:  # noqa: BLE001
-            logger.error(f"[ark_rcon] {word} 执行出错：{e}")
-            yield event.plain_result(f"出错了：{e}")
+            logger.exception(f"[ark_rcon] {word} 执行出错：{e}")
+            if audit:
+                self._audit(action, arg, qq, False, type(e).__name__)
+            yield event.plain_result("出错了，原因记在服务器日志里了，让管理员看一眼。")
             return
+        if audit:
+            self._audit(action, arg, qq, True)
 
         if getattr(reply, "image", ""):
             img = PLUGIN_DIR / "images" / reply.image
@@ -152,7 +202,7 @@ class Ark6515Plugin(Star):
                         pass
 
         if self.cfg.enable_image and getattr(reply, "menu", None):
-            path = render_menu(reply.title or "命令菜单", reply.menu, reply.subtitle or "", style="ark")
+            path = self._menu_path(reply.title, reply.menu, reply.subtitle)
             if path:
                 try:
                     yield event.chain_result([Image.fromFileSystem(path)])
