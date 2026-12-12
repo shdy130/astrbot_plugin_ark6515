@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from .adapter import CommandAdapter, Player, parse_kv, parse_list_players
 from .ark_text import clip, human_count, table
@@ -103,6 +105,8 @@ MENU_SECTIONS = [
             ("一键打卡", "把所有群立刻打卡一遍"),
             ("写说说 主题", "AI 写稿，通过后再发布"),
             ("登录Q音", "扫码登录音源；/登录酷狗 同理"),
+            ("审计 条数", "看最近的操作记录，默认 10 条"),
+            ("备份", "把库备份一份，留最近 7 份"),
             ("^入群验证", "新成员数学题验证（可开关）"),
         ],
     ),
@@ -119,7 +123,42 @@ ARK_ADMIN_EXTRA = [
 
 
 class CmdError(Exception):
-    """可以直接甩给用户的错误。"""
+    """可以甩给用户的错误。"""
+
+
+# 备份要带走的东西：谁绑的谁、累计时长、掉线订阅、操作日志
+BACKUP_FILES = ("ark_bind.db", "ark_presence.db", "monitor.json", "ark_audit.log")
+
+
+def backup_data(data_dir, keep: int = 7) -> tuple[str, list[tuple[str, int]], int]:
+    """拷一份到 data/backup/<时间>/，只留最近 keep 份。返回 (目录名, 文件清单, 清掉的份数)。"""
+    src = Path(data_dir)
+    root = src / "backup"
+    root.mkdir(parents=True, exist_ok=True)
+    name = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dst = root / name
+    dst.mkdir(parents=True, exist_ok=True)
+    files: list[tuple[str, int]] = []
+    try:
+        for fn in BACKUP_FILES:
+            p = src / fn
+            if p.is_file():
+                shutil.copy2(p, dst / fn)
+                files.append((fn, (dst / fn).stat().st_size))
+        if not files:
+            shutil.rmtree(dst, ignore_errors=True)
+            raise CmdError("data 里没有可备份的库（新装的还没数据）。")
+    except Exception:
+        if not files:
+            shutil.rmtree(dst, ignore_errors=True)
+        raise
+    olds = sorted([d for d in root.iterdir() if d.is_dir()], key=lambda d: d.name)
+    pruned = 0
+    if len(olds) > keep:
+        for d in olds[:-keep]:
+            shutil.rmtree(d, ignore_errors=True)
+            pruned += 1
+    return name, files, pruned
 
 
 @dataclass
@@ -139,7 +178,8 @@ class Reply:
 
 
 class ArkHandlers:
-    def __init__(self, cfg: ArkConfig, dino, store, pool, logger=None, monitor=None, presence=None):
+    def __init__(self, cfg: ArkConfig, dino, store, pool, logger=None, monitor=None,
+                 presence=None, data_dir=None):
         self.cfg = cfg
         self.dino = dino
         self.store = store
@@ -147,6 +187,12 @@ class ArkHandlers:
         self.log = logger
         self.monitor = monitor
         self.presence = presence
+        self.data_dir = Path(data_dir) if data_dir else None
+
+    def _data_dir(self) -> Path:
+        if self.data_dir is None:
+            raise CmdError("数据目录没挂上，重装插件试试。")
+        return self.data_dir
 
     # ---------------- 权限 / 工具 ----------------
     @staticmethod
@@ -649,7 +695,7 @@ class ArkHandlers:
         ref = " ".join(parts)
         p = await self._resolve_player(srv, ref)
         await self._exec(srv, CommandAdapter(srv.game).give(p.player_id, item, qty))
-        return Reply(f"给 {p.name} 发了 {item} × {qty} 个", "给物品")
+        return Reply(f"给 {p.name} 发了 {item} × {qty}", "给物品")
 
     async def transfer(self, arg: str, event) -> Reply:
         self.need_admin(event)
@@ -760,6 +806,49 @@ class ArkHandlers:
         text = clip("\n".join(lines), max(8, self.cfg.max_lines))
         return Reply(f"$ {cmd}\n{text}", "RCON")
 
+    # ---------------- 运维小工具 ----------------
+    async def audit_log(self, arg: str, event) -> Reply:
+        """最近的管理操作：/审计 20"""
+        self.need_admin(event)
+        path = self._data_dir() / "ark_audit.log"
+        if not path.is_file():
+            return Reply("还没有操作记录。广播、踢人、封禁、改倍率这类才会记一行。", "审计日志")
+        n = 10
+        first = (arg or "").strip().split(" ")[0]
+        if first:
+            try:
+                n = int(first)
+            except ValueError:
+                raise CmdError("条数写数字，比如 /审计 20。")
+        n = max(1, min(n, 50))
+        raw = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        if not raw:
+            return Reply("日志是空的。", "审计日志")
+        rows = []
+        for ln in raw[-n:]:
+            parts = (ln.split("\t") + [""] * 5)[:5]
+            stamp, qq, action, detail, stat = parts
+            what = (action + (" " + detail if detail else "")).strip()
+            rows.append([stamp[5:16] if len(stamp) >= 16 else stamp, qq, what, stat])
+        body = "\n".join(table(["时间", "QQ", "操作", "结果"], rows))
+        return Reply(f"最近 {len(rows)} 条（共 {len(raw)} 条）：\n{body}", "审计日志")
+
+    async def backup(self, arg: str, event) -> Reply:
+        """手动备份：/备份"""
+        self.need_admin(event)
+        try:
+            name, files, pruned = backup_data(self._data_dir())
+        except CmdError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise CmdError(f"备份失败：{e}")
+        lines = [f"已备份到 data/backup/{name}："]
+        for fn, size in files:
+            lines.append(f"{fn}  {max(1, size // 1024)} KB")
+        if pruned:
+            lines.append(f"顺手清掉 {pruned} 份最旧的")
+        return Reply("\n".join(lines), "数据备份")
+
     # ---------------- 路由 ----------------
     ROUTES = {
         "帮助": "menu", "help": "menu", "命令": "menu", "菜单": "menu", "menu": "menu",
@@ -789,11 +878,13 @@ class ArkHandlers:
         "清野": "wipe", "wipe": "wipe",
         "时间": "settime", "settime": "settime",
         "rcon": "raw",
+        "审计": "audit_log", "审计日志": "audit_log", "操作记录": "audit_log", "audit": "audit_log",
+        "备份": "backup", "数据备份": "backup", "backup": "backup",
     }
 
     ACTIONS_WITH_EVENT = {
         "menu", "bind", "me", "broadcast", "kick", "ban", "unban", "give", "transfer",
-        "wipe", "settime", "raw", "notify_on", "notify_off",
+        "wipe", "settime", "raw", "notify_on", "notify_off", "audit_log", "backup",
     }
 
     def known(self, word: str) -> str | None:
