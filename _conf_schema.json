@@ -95,6 +95,12 @@
     "hint": "默认 60 秒；连续 2 次探测失败才判定掉线，避免一次丢包误报",
     "default": 60
   },
+  "presence_enabled": {
+    "type": "bool",
+    "description": "进离服播报",
+    "hint": "开启后在已订阅的群里播报谁进服、谁离服（附在线时长），并记录在线时长供 /榜单 使用；关掉只是不播报，记录照写",
+    "default": true
+  },
   "server_type_note": {
     "type": "text",
     "description": "说明",
