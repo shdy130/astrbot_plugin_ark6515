@@ -19,14 +19,21 @@ jobs:
         run: python -m compileall -q main.py ark_core
 
       # 仓库里不放字体文件（二进制太大），CI 拿系统 Noto 充数，好让画图分支也能测到
+      # apt 偶尔会抽，装不上就重试，重试完还是没有字体就明确报错，别让自测莫名其妙挂
       - name: 装画图依赖
         run: |
-          sudo apt-get update
-          sudo apt-get install -y fonts-noto-cjk
+          for i in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk; then
+              echo "第 $i 次装上了"; break
+            fi
+            echo "第 $i 次装字体失败，再来一次"; sleep 15
+          done
           pip install --quiet pillow
           mkdir -p assets
           noto=$(ls /usr/share/fonts/opentype/noto/NotoSansCJK*.tt* 2>/dev/null | head -1)
+          if [ -z "$noto" ]; then echo "系统里找不到 Noto CJK 字体"; exit 1; fi
           cp "$noto" assets/font_cjk.otf
+          echo "字体用的是 $noto"
 
       - name: 离线自测
         run: python tests/selftest.py
