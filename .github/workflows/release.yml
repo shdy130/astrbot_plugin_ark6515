@@ -1,0 +1,28 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 按 metadata 里的版本号打 tag / 建 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ver=$(grep -m1 '^version:' metadata.yaml | sed 's/.*:[[:space:]]*//' | tr -d '\r')
+          echo "读到版本号：$ver"
+          if [ -z "$ver" ]; then echo "metadata.yaml 里没读到 version"; exit 0; fi
+          if gh release view "$ver" >/dev/null 2>&1; then
+            echo "$ver 已经有 Release 了，跳过"
+            exit 0
+          fi
+          gh release create "$ver" --target "$GITHUB_SHA" --title "$ver" --generate-notes
+          echo "已建 $ver"
