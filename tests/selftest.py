@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import struct
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,6 +20,7 @@ from ark_core.ark_text import clip, table, w  # noqa: E402
 from ark_core.config import load_config  # noqa: E402
 from ark_core.dino import DinoDB, DinoNotFound  # noqa: E402
 from ark_core.handlers import ArkHandlers, CmdError  # noqa: E402
+from ark_core.presence import PresenceStore, fmt_duration, join_text, leave_text  # noqa: E402
 from ark_core.rcon import RconClient, RconError  # noqa: E402
 from ark_core.store import BindStore  # noqa: E402
 from ark_core import a2s  # noqa: E402
@@ -70,7 +73,6 @@ class FakeRconServer:
                 elif ptype == 2:
                     self.commands.append(body)
                     text = self.payload
-                    # 拆成两包，模拟 AS E 的长响应
                     half = len(text) // 2 or 1
                     writer.write(self._pack(req_id, 0, text[:half]))
                     writer.write(self._pack(req_id, 0, text[half:]))
@@ -181,17 +183,21 @@ async def test_count_fallback():
         r = await h.count("")
         check("人数命令", "7 / 50" in r.text, r.text)
         check("人数含名单", "吃莽莽" in r.text)
+        check("人数走图片", r.force_image)
 
         r = await h.online("")
         check("在线回退", "7/50" in r.text and "吃莽莽" in r.text, r.text)
         check("在线回退有说明", "RCON" in r.text or "Steam" in r.text, r.text)
+        check("在线也出图", r.force_image)
 
         r = await h.status("")
-        check("状态走 Steam", "7/50" in r.text and "RCON 未配置" in r.text, r.text)
+        check("状态走 Steam", "7 / 50 人" in r.text and "未配置" in r.text, r.text)
+        check("状态走图片", r.force_image)
 
-        r = await h.help(FakeEvent(qq="99999"))
-        check("无 RCON 帮助不列管理命令", "管理员（走 RCON）" not in r.text, r.text[:120])
-        check("无 RCON 帮助有说明", "RCON" in r.text, r.text)
+        r = await h.menu("", FakeEvent(qq="99999"))
+        check("普通成员看不到管理员菜单", all("管理员" not in n for n, _ in r.menu), str([n for n, _ in r.menu]))
+        check("菜单带分区", [n for n, _ in r.menu] == ["功能菜单", "娱乐菜单", "服务器菜单"], str(r.menu))
+        check("菜单文本兜底有命令", "/人数" in r.text and "/资源" in r.text, r.text[:120])
 
         try:
             await h.save("")
@@ -199,7 +205,6 @@ async def test_count_fallback():
         except CmdError as e:
             check("无 RCON 存档提示", "没配 RCON" in str(e), str(e))
 
-        # RCON 配好但连不上 → 也要回退
         cfg2 = load_config(
             {"server_host": "1.2.3.4", "rcon_password": "x", "game_port": 14308}, ROOT
         )
@@ -330,7 +335,6 @@ async def test_rcon():
     await bad.close()
     await srv.stop()
 
-    # 连不上
     dead = RconClient("127.0.0.1", 1, "x", timeout=1)
     try:
         await dead.command("x")
@@ -381,6 +385,7 @@ async def test_handlers():
     r = await h.online("")
     check("在线标题", "在线 3 人" in r.text, r.text[:30])
     check("在线名单", "张三" in r.text and "333" in r.text)
+    check("在线 RCON 版出图", r.force_image)
 
     r = await h.rates("")
     check("倍率走手填", "采集3" in r.text, r.text[:40])
@@ -395,7 +400,6 @@ async def test_handlers():
     r = await h.dino_info("甲龙")
     check("图鉴单体", "甲龙" in r.text)
 
-    # 权限
     try:
         await h.broadcast("hello", user)
         check("普通人被拦", False)
@@ -407,7 +411,6 @@ async def test_handlers():
     check("白名单管理员可用", pool.sent[-1].startswith("Broadcast "), pool.sent[-1])
     check("广播回执", "已广播" in r.text)
 
-    # 踢人：按名字 / 按 @ (需绑定)
     r = await h.kick("李四 刷屏", admin)
     check("按名字踢", "KickPlayer 222" in " ".join(pool.sent), " ".join(pool.sent[-3:]))
     check("踢人理由", "刷屏" in r.text, r.text)
@@ -424,7 +427,6 @@ async def test_handlers():
     except CmdError as e:
         check("未绑定@提示", "没绑定" in str(e), str(e))
 
-    # 转移部落
     r = await h.transfer("张三 888", admin)
     check("转部落命令", "ForcePlayerToJoinTribe 111 888" in " ".join(pool.sent), " ".join(pool.sent[-2:]))
     at2 = FakeEvent(qq="10001", message=[FakeAt("77777")])
@@ -436,7 +438,6 @@ async def test_handlers():
     except CmdError as e:
         check("转部落缺ID报错", "部落 ID" in str(e), str(e))
 
-    # 封禁 / 解封
     await h.ban("76561198000000001", admin)
     check("封禁", "BanPlayer 76561198000000001" in " ".join(pool.sent))
     await h.unban("76561198000000001", admin)
@@ -447,24 +448,20 @@ async def test_handlers():
     except CmdError:
         check("解封要17位", True)
 
-    # 给物品
     await h.give("张三 raw_meat 50", admin)
     check("给物品", "GiveItemToPlayer 111" in " ".join(pool.sent), " ".join(pool.sent[-2:]))
 
-    # 绑定 / 我的信息
     r = await h.bind("张三", FakeEvent(qq="88888"))
     check("绑定成功", "已绑定" in r.text, r.text)
     r = await h.me("", FakeEvent(qq="88888"))
     check("我的信息", "张三" in r.text and "在线" in r.text, r.text)
 
-    # 存不存在的人
     try:
         await h.kick("王五", admin)
         check("不存在玩家报错", False)
     except CmdError as e:
         check("不存在玩家报错", "没有" in str(e), str(e))
 
-    # 未配置服务器 → 明确提示
     empty = load_config({}, ROOT)
     h2 = ArkHandlers(empty, db, store, pool, None)
     try:
@@ -524,7 +521,6 @@ def test_monitor():
     import datetime as _dt
     from ark_core import monitor as mmod
 
-    # 状态机：一次丢包不算，连续两次才判掉线
     check("一次失败不报", mmod.next_state(False, 0, False) == (False, mmod.NOCHANGE))
     check("连续两次失败报掉线", mmod.next_state(False, 1, False) == (True, mmod.OFFLINE))
     check("已掉线不重复报", mmod.next_state(True, 9, False) == (True, mmod.NOCHANGE))
@@ -532,7 +528,6 @@ def test_monitor():
     check("正常时不打扰", mmod.next_state(False, 0, True) == (False, mmod.NOCHANGE))
     check("阈值可调", mmod.next_state(False, 0, False, threshold=1) == (True, mmod.OFFLINE))
 
-    # 文案
     check("掉线文案带地图", "TaeniaStella" in mmod.offline_text("6515", "TaeniaStella"))
     check("掉线文案带人数", "3 人" in mmod.offline_text("6515", "TaeniaStella", 3))
     check("重启时段文案", "6:00" in mmod.offline_text("6515", "TaeniaStella", restart_window=True))
@@ -540,12 +535,10 @@ def test_monitor():
     check("空服文案", "还没人进服" in mmod.online_text("6515", "TaeniaStella", 0, 50))
     check("恢复文案带时长", "掉线时长" in mmod.online_text("6515", "TaeniaStella", 2, 50, down_since=1))
 
-    # 重启窗口
     check("6:05 算重启窗口", mmod.in_restart_window(_dt.datetime(2026, 12, 11, 6, 5).timestamp()))
     check("6:40 不算重启窗口", not mmod.in_restart_window(_dt.datetime(2026, 12, 11, 6, 40).timestamp()))
     check("12:00 不算重启窗口", not mmod.in_restart_window(_dt.datetime(2026, 12, 11, 12, 0).timestamp()))
 
-    # 落盘
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "monitor.json"
         st = mmod.MonitorState(offline=True, umo="aiocqhttp:GroupMessage:1")
@@ -556,7 +549,6 @@ def test_monitor():
         st2.save(p)
         check("取消订阅清空", mmod.MonitorState.load(p).umo == "")
 
-    # 探测循环（把 a2s.query 换成假的）
     cfg = load_config({"server_host": "127.0.0.1", "game_port": 9}, ROOT)
     sent: list[str] = []
 
@@ -592,7 +584,6 @@ def test_monitor():
 
     asyncio.run(flow())
 
-    # 路由与状态摘要
     cfg2 = load_config({}, ROOT)
     h = ArkHandlers(cfg2, None, None, None, None, monitor=None)
     check("订阅提醒路由", h.known("订阅提醒") == "notify_on")
@@ -601,7 +592,168 @@ def test_monitor():
     check("订阅命令需要事件", "notify_on" in h.ACTIONS_WITH_EVENT and "notify_off" in h.ACTIONS_WITH_EVENT)
     r = asyncio.run(h.monitor_state(""))
     check("没挂监控时提示", "没加载" in r.text)
-    check("帮助里有订阅提醒", any(n == "订阅提醒" for n, _ in hmod.HELP_USER))
+    check("菜单里有订阅提醒", any(c == "订阅提醒" for _, _, rows in hmod.MENU_SECTIONS for c, _ in rows))
+
+
+def test_presence():
+    check("时长 小时分", fmt_duration(7500) == "2 小时 5 分", fmt_duration(7500))
+    check("时长 整小时", fmt_duration(7200) == "2 小时", fmt_duration(7200))
+    check("时长 分", fmt_duration(1080) == "18 分", fmt_duration(1080))
+    check("时长 秒", fmt_duration(40) == "40 秒", fmt_duration(40))
+
+    t = join_text(["吃莽莽"], 3, 50)
+    check("进服文案带人数和名字", "3/50" in t and "吃莽莽" in t, t)
+    t = leave_text([("吃莽莽", 3600)], 2, 50)
+    check("离服文案带时长", "1 小时" in t and "吃莽莽" in t, t)
+
+    ps = PresenceStore(Path(tempfile.mkdtemp()) / "presence.db")
+    try:
+        j1, l1 = ps.sync("主服", ["A", "B"], now=1000)
+        check("首轮进服 2 人", sorted(j1) == ["A", "B"], str(j1))
+        check("首轮没人离服", l1 == [], str(l1))
+        check("在线名单", sorted(ps.active("主服")) == ["A", "B"], str(ps.active("主服")))
+
+        j2, l2 = ps.sync("主服", ["B", "C"], now=1100)
+        check("第二轮进服 C", j2 == ["C"], str(j2))
+        check("第二轮离服 A", [x[0] for x in l2] == ["A"], str(l2))
+        check("离服时长 100 秒", l2[0][1] == 100, str(l2))
+
+        j3, l3 = ps.sync("主服", [], now=1300)
+        check("空名单全离服", sorted(x[0] for x in l3) == ["B", "C"], str(l3))
+        check("B 在线 300 秒", dict(l3)["B"] == 300, str(l3))
+
+        ps.sync("主服", ["A"], now=2000)
+        ps.sync("主服", [], now=3000)
+        rows = ps.board("主服", since=0, limit=10)
+        check("榜单含全部历史玩家", sorted(r["player"] for r in rows) == ["A", "B", "C"], str(rows))
+        check("榜单按时长倒序", rows[0]["seconds"] >= rows[-1]["seconds"], str(rows))
+        a = next(r for r in rows if r["player"] == "A")
+        check("A 累计 1100 秒", a["seconds"] == 1100, str(a))
+        check("A 进服 2 次", a["joins"] == 2, str(a))
+
+        rows2 = ps.board("主服", since=2500, limit=10)
+        check("区间裁剪只剩 A", [r["player"] for r in rows2] == ["A"], str(rows2))
+        check("区间内 A 只算 500 秒", rows2[0]["seconds"] == 500, str(rows2))
+
+        p = ps.player("主服", "A")
+        check("单人查询累计时长", p and p["seconds"] == 1100 and p["joins"] == 2, str(p))
+        check("单人查询离线标记", p and p["online"] is False, str(p))
+        ps.sync("主服", ["A"], now=4000)
+        p = ps.player("主服", "A")
+        check("单人查询在线标记", p and p["online"] is True, str(p))
+        check("掉线结清", ps.close_all("主服", now=4100) and ps.active("主服") == [], str(ps.active("主服")))
+    finally:
+        ps.close()
+
+
+def test_board_handler():
+    cfg = load_config({"server_host": "1.2.3.4", "game_port": 14308}, ROOT)
+    ps = PresenceStore(Path(tempfile.mkdtemp()) / "presence.db")
+    try:
+        base = time.time() - 3000
+        ps.sync(cfg.servers[0].name, ["吃莽莽"], now=base)
+        ps.sync(cfg.servers[0].name, [], now=base + 100)
+        h = ArkHandlers(cfg, None, None, None, None, monitor=None, presence=ps)
+        r = asyncio.run(h.board(""))
+        check("榜单标题带在线榜", "在线榜" in r.title, r.title)
+        check("榜单列出玩家", "吃莽莽" in r.text, r.text)
+        check("榜单显示时长", "1 分" in r.text, r.text)
+        check("榜单记进服次数", "1" in r.text, r.text)
+        check("榜单路由", h.known("榜单") == "board")
+        check("排行别名", h.known("排行") == "board")
+        check("菜单里有榜单", any(c.startswith("榜单") for _, _, rows in hmod.MENU_SECTIONS for c, _ in rows))
+        check("菜单订阅描述含进离服", any("进离服" in d for _, _, rows in hmod.MENU_SECTIONS for c, d in rows if c == "订阅提醒"))
+
+        h2 = ArkHandlers(cfg, None, None, None, None, monitor=None, presence=None)
+        r2 = asyncio.run(h2.board(""))
+        check("没挂统计模块时给提示", "重装" in r2.text or "没加载" in r2.text, r2.text)
+    finally:
+        ps.close()
+
+
+def test_menu():
+    print("· 分组菜单")
+    cfg = load_config({"server_host": "1.2.3.4", "game_port": 14308, "admins": ["10001"]}, ROOT)
+    h = ArkHandlers(cfg, None, None, None, None, monitor=None)
+    ev_admin = FakeEvent(qq="10001", role="owner")
+    ev_user = FakeEvent(qq="10002", role="member")
+
+    check("菜单路由", h.known("菜单") == "menu")
+    check("帮助也走菜单", h.known("帮助") == "menu")
+    check("娱乐别名带分区", h.known("娱乐") == "menu:娱乐")
+    check("管理员命令需要事件", "menu" in h.ACTIONS_WITH_EVENT)
+
+    r = asyncio.run(h.menu("", ev_user))
+    check("普通成员菜单 3 块", len(r.menu) == 3, str([n for n, _ in r.menu]))
+    r = asyncio.run(h.menu("", ev_admin))
+    check("管理员能看到管理员块", any("管理员" in n for n, _ in r.menu), str([n for n, _ in r.menu]))
+    admin_rows = [c for n, rows in r.menu if "管理员" in n for c, _ in rows]
+    check("没 RCON 不列方舟管理员命令", "广播 文字" not in admin_rows, str(admin_rows[:3]))
+    check("菜单有副标题", "只看一块" in r.subtitle, r.subtitle)
+
+    r = asyncio.run(h.menu("娱乐", ev_user))
+    check("只留娱乐一块", [n for n, _ in r.menu] == ["娱乐菜单"], str(r.menu))
+    check("娱乐标题", "娱乐菜单" in r.title, r.title)
+
+    r = asyncio.run(h.menu("服务器", ev_user))
+    check("服务器分区命中", [n for n, _ in r.menu] == ["服务器菜单"], str(r.menu))
+
+    try:
+        asyncio.run(h.menu("不存在", ev_user))
+        check("错分区要报错", False)
+    except CmdError as e:
+        check("错分区要报错", "可选" in str(e), str(e))
+
+    try:
+        asyncio.run(h.menu("管理员", ev_user))
+        check("普通成员点名管理员要拒绝", False)
+    except CmdError as e:
+        check("普通成员点名管理员要拒绝", "管理员" in str(e), str(e))
+
+    r = asyncio.run(h.dispatch("menu:娱乐", "", ev_user))
+    check("dispatch 分区透传", [n for n, _ in r.menu] == ["娱乐菜单"], str(r.menu))
+
+
+def test_render():
+    print("· 图文卡片")
+    from ark_core import ark_text as tmod
+
+    backend = tmod.image_backend()
+    check("自带中文字体已打包", os.path.exists(tmod._BUNDLED_FONT), tmod._BUNDLED_FONT)
+    check("能报出画图后端", backend in ("ok", "不可用（缺 Pillow）", "不可用（缺中文字体）"), backend)
+    p = tmod.render_png("6515 泰尼亚", ["在线 7 / 50 人", "地图 TaeniaStella", "1  吃莽莽"])
+    if backend == "ok":
+        check("能画出 PNG", bool(p) and os.path.exists(p) and os.path.getsize(p) > 1000, str(p))
+        if p and os.path.exists(p):
+            os.remove(p)
+    else:
+        check("缺依赖时返回 None", p is None, str(p))
+    empty = None
+    try:
+        empty = tmod.render_png("空", [])
+        ok = True
+    except Exception:  # noqa: BLE001
+        ok = False
+    check("空内容不崩", ok)
+    if backend == "ok" and empty and os.path.exists(empty):
+        os.remove(empty)
+
+    secs = [("功能菜单", [["人数", "在线多少人"]]), ("娱乐菜单", [["驯服 <恐龙> [等级]", "多少麻醉药、多少肉、要多久"]])]
+    mp = tmod.render_menu("命令菜单", secs, "发 /菜单 只看一块")
+    if backend == "ok":
+        check("菜单图能画出来", bool(mp) and os.path.getsize(mp) > 1000, str(mp))
+        if mp and os.path.exists(mp):
+            os.remove(mp)
+    else:
+        check("菜单图缺依赖返回 None", mp is None, str(mp))
+
+    ap = tmod.render_menu("命令菜单", secs, "发 /菜单 只看一块", style="ark")
+    if backend == "ok":
+        check("方舟风菜单能画出来", bool(ap) and os.path.getsize(ap) > 3000, str(ap))
+        if ap and os.path.exists(ap):
+            os.remove(ap)
+    else:
+        check("方舟风缺依赖返回 None", ap is None, str(ap))
 
 
 def main():
@@ -613,6 +765,10 @@ def main():
     test_a2s()
     test_rmaps()
     test_monitor()
+    test_presence()
+    test_board_handler()
+    test_menu()
+    test_render()
     asyncio.run(test_rcon())
     asyncio.run(test_count_fallback())
     asyncio.run(test_handlers())

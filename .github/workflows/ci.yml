@@ -18,6 +18,9 @@ jobs:
       - name: 语法编译
         run: python -m compileall -q main.py ark_core
 
+      - name: 离线自测
+        run: python tests/selftest.py
+
       - name: 面板配置没坏
         run: |
           python - <<'PY'
