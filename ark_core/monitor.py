@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from . import a2s
+from .presence import join_text, leave_text
 
 ONLINE, OFFLINE, NOCHANGE = "online", "offline", "none"
 
@@ -96,14 +97,16 @@ def in_restart_window(ts: float | None = None, hour: int = 6, span_min: int = 20
 
 
 class ServerMonitor:
-    def __init__(self, cfg, plugin_dir: Path, notifier=None, logger=None):
+    def __init__(self, cfg, plugin_dir: Path, notifier=None, logger=None, presence=None):
         self.cfg = cfg
         self.log = logger
         self.notifier = notifier
+        self.presence = presence
         self.path = plugin_dir / "data" / "monitor.json"
         self.state = MonitorState.load(self.path)
         self._task: asyncio.Task | None = None
         self._stopping = False
+        self._baseline = True  # 第一次探测只当基线，不播报进离服
 
     # ---------------- 订阅 ----------------
     @property
@@ -115,11 +118,12 @@ class ServerMonitor:
         self.state.save(self.path)
 
     def status_line(self) -> str:
+        presence = "进离服播报：开" if getattr(self.cfg, "presence_enabled", True) else "进离服播报：关"
         if not self.state.umo:
-            return "掉线提醒：没订阅（管理员在群里发 /订阅提醒）"
+            return f"掉线提醒：没订阅（管理员在群里发 /订阅提醒）\n{presence}"
         mark = "掉线中" if self.state.offline else "在线"
         last = _hhmm(self.state.last_check) if self.state.last_check else "还没查过"
-        return f"掉线提醒：已订阅 · 当前{mark} · 上次探测 {last}"
+        return f"掉线提醒：已订阅 · 当前{mark} · 上次探测 {last}\n{presence}"
 
     # ---------------- 探测 ----------------
     def _srv(self):
@@ -152,8 +156,21 @@ class ServerMonitor:
             self.state.offline = False
         self.state.save(self.path)
 
-        if kind != NOCHANGE and self.notifier:
-            name = srv.name or "方舟服"
+        # 进离服：掉线时把在线记录全部结掉，在线时比对名单
+        joined: list[str] = []
+        left: list[tuple[str, int]] = []
+        if self.presence is not None:
+            try:
+                if not ok:
+                    self.presence.close_all(srv.name, now)
+                elif info is not None and info.players_list:
+                    joined, left = self.presence.sync(srv.name, info.players_list, now)
+            except Exception as e:  # noqa: BLE001
+                if self.log:
+                    self.log.warning(f"[ark_monitor] 进离服记录失败：{e}")
+
+        name = srv.name or "方舟服"
+        if kind != NOCHANGE:
             if kind == OFFLINE:
                 text = offline_text(
                     name,
@@ -169,19 +186,38 @@ class ServerMonitor:
                     info.max_players if info else 0,
                     down_since=self.state.down_since or None,
                 )
-            try:
-                await self.notifier(text)
-            except Exception as e:  # noqa: BLE001
-                if self.log:
-                    self.log.error(f"[ark_monitor] 推送失败：{e}")
+            await self._notify(text)
+        elif not self._baseline and getattr(self.cfg, "presence_enabled", True):
+            # 名单一次变太多，多半是 A2S 返回不完整，不播报（但记录已经写进去了）
+            if len(joined) + len(left) <= 15:
+                cap = info.max_players if info else 0
+                now_players = len(info.players_list) if info else 0
+                if joined:
+                    await self._notify(join_text(joined, now_players, cap))
+                if left:
+                    await self._notify(leave_text(left, now_players, cap))
+            elif self.log:
+                self.log.info(
+                    f"[ark_monitor] 进离服变化过多（进 {len(joined)} 离 {len(left)}），只记录不播报"
+                )
+        self._baseline = False
         return kind
+
+    async def _notify(self, text: str) -> None:
+        if not self.notifier:
+            return
+        try:
+            await self.notifier(text)
+        except Exception as e:  # noqa: BLE001
+            if self.log:
+                self.log.error(f"[ark_monitor] 推送失败：{e}")
 
     async def loop(self) -> None:
         interval = max(30, int(getattr(self.cfg, "notify_interval", 60) or 60))
         # 启动后先探一次当基线，避免插件一重载就误报
         try:
             await self.check_once()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if self.log:
                 self.log.error(f"[ark_monitor] 首轮探测出错：{e}")
         while not self._stopping:
@@ -190,7 +226,7 @@ class ServerMonitor:
                 break
             try:
                 await self.check_once()
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 if self.log:
                     self.log.error(f"[ark_monitor] 探测出错：{e}")
 
