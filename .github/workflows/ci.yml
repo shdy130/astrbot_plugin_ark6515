@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 语法编译
+        run: python -m compileall -q main.py ark_core
+
+      - name: 面板配置没坏
+        run: |
+          python - <<'PY'
+          import json, io
+          json.load(io.open("_conf_schema.json", encoding="utf-8"))
+          print("_conf_schema.json ok")
+          PY
+
+      - name: metadata 字段齐
+        run: |
+          pip install --quiet pyyaml
+          python - <<'PY'
+          import io, yaml
+          m = yaml.safe_load(io.open("metadata.yaml", encoding="utf-8"))
+          for key in ("name", "display_name", "desc", "version", "author"):
+              assert m.get(key), "metadata 少了 " + key
+          print("metadata.yaml ok:", m["version"])
+          PY
+
+      - name: 数据文件能读
+        run: |
+          python - <<'PY'
+          import json, io
+          d = json.load(io.open("data/dinos.json", encoding="utf-8"))
+          print("dinos.json keys:", ", ".join(sorted(d)[:8]))
+          PY

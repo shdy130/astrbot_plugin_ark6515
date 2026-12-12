@@ -3,3 +3,15 @@ __pycache__/
 *.pyo
 .DS_Store
 Thumbs.db
+
+# 运行时生成的库和日志，别提交上去（里面有玩家 SteamID）
+data/*.db
+data/*.db-journal
+data/*.log
+
+# 本地环境 / 编辑器
+.venv/
+venv/
+.idea/
+.vscode/
+*.code-workspace

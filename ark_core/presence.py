@@ -158,6 +158,28 @@ class PresenceStore:
             "online": online,
         }
 
+    # ---------------- 清理 ----------------
+    def prune(self, keep_days: int = 90, now: float | None = None) -> int:
+        """删掉 keep_days 天前就已经结束的 session，返回删了几行。
+
+        顺便把悬空的开着记录（机器人关机期间攒下的）按起始时间结掉，
+        否则它们永远 ts_out 为空，删不掉也会把 /榜单 总 拖慢。
+        """
+        now = int(now or time.time())
+        cutoff = now - max(1, int(keep_days)) * 86400
+        try:
+            self._conn.execute(
+                "UPDATE session SET ts_out = ts_in WHERE ts_out IS NULL AND ts_in < ?",
+                (cutoff,),
+            )
+            cur = self._conn.execute(
+                "DELETE FROM session WHERE ts_out IS NOT NULL AND ts_out < ?", (cutoff,)
+            )
+            self._conn.commit()
+            return max(0, int(cur.rowcount or 0))
+        except Exception:
+            return 0
+
     def close(self) -> None:
         try:
             self._conn.close()
