@@ -1,8 +1,8 @@
 name: astrbot_plugin_ark6515
 display_name: 方舟服务器助手
-desc: 方舟生存进化服务器只读查询：人数、在线名单、倍率、驯服计算、恐龙数据、11 张中文资源分布图、掉线自动提醒。不需要 RCON 权限。
-short_desc: 不用 RCON 也能查方舟服人数、在线名单、倍率和资源分布图，掉线自动播报。
-version: v0.5.2
+desc: 方舟服务器群助手。查在线人数和名单、算驯服、发资源图都能直接出图；订阅后自动播报掉线恢复和进离服，另带在线时长榜。再加一张机器人全功能菜单图，功能/娱乐/服务器/管理员四块。
+short_desc: 方舟在线查询与播报，外带一张全功能菜单图
+version: v0.6.1
 author: 7lin
 repo: https://github.com/shdy130/astrbot_plugin_ark6515
 category: game
